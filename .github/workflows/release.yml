@@ -1,0 +1,33 @@
+# Ao enviar uma tag vX.Y.Z, compila o AiBar.exe e publica em Releases.
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      # Sem compactação: compactado, o app gasta mais que o dobro de memória.
+      - run: >
+          dotnet publish -c Release -o out --self-contained true
+          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:DebugType=none -p:Version="${GITHUB_REF_NAME#v}"
+      - name: Testar a captura
+        run: |
+          export AIBAR_HOME="$RUNNER_TEMP"
+          r=$(($(date +%s) + 9000))
+          out=$(echo "{\"rate_limits\":{\"five_hour\":{\"used_percentage\":42,\"resets_at\":$r}}}" | out/AiBar.exe --capture)
+          test "$out" = "5h 42%"
+      - run: gh release create "$GITHUB_REF_NAME" out/AiBar.exe --verify-tag --title "AiBar $GITHUB_REF_NAME" --notes-file .github/notas.md
+        env:
+          GH_TOKEN: ${{ github.token }}

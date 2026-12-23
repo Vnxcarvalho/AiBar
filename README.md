@@ -2,6 +2,8 @@
 
 Mostra o uso dos limites das IAs sobre a barra de tarefas do Windows.
 
+- Baixar pronto: [Releases](https://github.com/Vnxcarvalho/AiBar/releases/latest) (`AiBar.exe`, não precisa do .NET)
+- Publicar versão: `git tag v1.0.1` e `git push origin v1.0.1`; o GitHub compila e cria a release
 - Compilar: `dotnet publish -c Release -o app --self-contained false`
 - Abrir: `app\AiBar.exe` (abre as configurações: quais IAs mostrar, cartões juntos ou separados;
   também pelo botão direito no cartão; arraste para mover (com cartões separados, cada um se move sozinho e
