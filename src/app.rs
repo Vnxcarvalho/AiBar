@@ -89,7 +89,7 @@ pub fn refresh() {
     if !PENDING.swap(true, SeqCst) && !post(WM_REFRESH) { PENDING.store(false, SeqCst); }
 }
 
-fn instance() -> HINSTANCE { unsafe { GetModuleHandleW(None) }.map(Into::into).unwrap_or_default() }
+pub fn instance() -> HINSTANCE { unsafe { GetModuleHandleW(None) }.map(Into::into).unwrap_or_default() }
 
 pub fn register(class: PCWSTR, proc: WNDPROC) {
     unsafe { RegisterClassW(&WNDCLASSW { lpfnWndProc: proc, hInstance: instance(), lpszClassName: class, hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), ..Default::default() }); }

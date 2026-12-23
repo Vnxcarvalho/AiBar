@@ -6,4 +6,7 @@ fn main() {
     let dir = std::env::var("CARGO_MANIFEST_DIR").unwrap();
     println!("cargo:rustc-link-arg-bins=/MANIFEST:EMBED");
     println!("cargo:rustc-link-arg-bins=/MANIFESTINPUT:{dir}\\app.manifest");
+    // Ícone do AiBar.exe.
+    println!("cargo:rerun-if-changed=Assets/AiBar.ico");
+    winresource::WindowsResource::new().set_icon("Assets/AiBar.ico").compile().expect("não foi possível incluir o ícone");
 }

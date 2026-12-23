@@ -219,9 +219,3 @@ pub fn logo(name: &str) -> Option<*mut GpBitmap> {
         Some(b)
     })
 }
-
-pub fn logo_icon(name: &str) -> Option<HICON> {
-    let mut icon = HICON::default();
-    unsafe { GdipCreateHICONFromBitmap(logo(name)?, &mut icon); }
-    (!icon.is_invalid()).then_some(icon)
-}

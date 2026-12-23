@@ -1,5 +1,5 @@
 //! Janela de configurações: controles nativos (teclado e leitor de tela funcionam), com desenho no estilo do Windows 11.
-use crate::{app, claude, draw::{color, logo, logo_icon, Align::*, Canvas, Font, LOGOS}, native, settings::{self, AUTO, CLOCK, MANUAL}, update, usage};
+use crate::{app, claude, draw::{color, logo, Align::*, Canvas, Font, LOGOS}, native, settings::{self, AUTO, CLOCK, MANUAL}, update, usage};
 use std::cell::{Cell, RefCell};
 use windows::{core::{w, HSTRING, PCWSTR}, Win32::{
     Foundation::*, Graphics::Gdi::*,
@@ -32,7 +32,12 @@ pub fn open() {
             let Ok(h) = CreateWindowExW(WINDOW_EX_STYLE(0), w!("AiBar.Settings"), w!("Configurações do AiBar"), STYLE, 0, 0, 100, 100, None, None, None, None) else { return };
             WINDOW.set(h);
             native::dark_title(h, !light);
-            if let Some(i) = logo_icon("Claude") { SendMessageW(h, WM_SETICON, Some(WPARAM(ICON_BIG as usize)), Some(LPARAM(i.0 as isize))); }
+            // Ícone 1 do próprio .exe (build.rs), no tamanho certo para a barra de tarefas e para o título.
+            for (kind, x, y) in [(ICON_BIG, SM_CXICON, SM_CYICON), (ICON_SMALL, SM_CXSMICON, SM_CYSMICON)] {
+                if let Ok(i) = LoadImageW(Some(app::instance()), PCWSTR(1 as _), IMAGE_ICON, GetSystemMetrics(x), GetSystemMetrics(y), LR_SHARED) {
+                    SendMessageW(h, WM_SETICON, Some(WPARAM(kind as usize)), Some(LPARAM(i.0 as isize)));
+                }
+            }
             let height = build(h, GetDpiForSystem());
             let (_, work) = native::primary();
             let size = frame(GetDpiForSystem(), height);
