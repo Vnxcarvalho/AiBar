@@ -2,7 +2,7 @@
 use crate::{draw::{color, fade, logo, Align::*, Canvas, Font}, native, usage::{now, Limit, Usage}};
 
 pub const CARD_H: f64 = 46.0;
-pub const DETAILS_W: f64 = 260.0;
+pub const DETAILS_W: f64 = 288.0;
 const HINT_FONT: Font = Font { size: 12.0, bold: false };
 
 pub struct Theme { pub light: bool, pub advanced: bool }
@@ -50,7 +50,9 @@ pub fn card(c: &Canvas, t: &Theme, usage: &[Usage], hint: &str, level: usize, st
         return;
     }
     let v = &LEVELS[level];
-    for u in usage {
+    for (i, u) in usage.iter().enumerate() {
+        // Risco entre as IAs, quando estão no mesmo cartão.
+        if i > 0 { c.round_rect(x - v.gap / 2.0 - 0.5, 12.0, 1.0, CARD_H - 24.0, 0.0, t.text(0.16), None); }
         icon(c, u, x, (CARD_H - v.icon) / 2.0, v.icon);
         x += v.icon + v.margin;
         let list = lines(u, t.advanced);
@@ -58,16 +60,16 @@ pub fn card(c: &Canvas, t: &Theme, usage: &[Usage], hint: &str, level: usize, st
         let mut y = (CARD_H - each * list.len() as f64) / 2.0;
         let meter = v.meter + stretch;
         for l in &list {
-            let size = [12.0, 11.5, 11.0][level];
+            let size = [12.5, 11.5, 11.0][level];
             let bold = Font { size, bold: true };
             if level == 2 {
-                c.text(&l.label, x, y, meter, 15.0, bold, t.text(0.75), Left);
+                c.text(&l.label, x, y, meter, 15.0, Font { size, bold: false }, t.text(0.8), Left);
                 c.text(&l.percent(), x, y, meter, 15.0, bold, t.text(1.0), Right);
                 bar(c, t, l.current(), &u.color, x, y + 15.0, meter, 4.0);
             } else {
                 let label = match l.label.as_str() { "5h" if level == 0 => "Sessão", "7d" if level == 0 => "Semana", s => s };
-                c.text(label, x, y, v.label, each, bold, t.text(if level == 0 { 1.0 } else { 0.75 }), Left);
-                bar(c, t, l.current(), &u.color, x + v.label, y + 6.5, meter, 6.0);
+                c.text(label, x, y, v.label, each, Font { size, bold: false }, t.text(0.8), Left);
+                bar(c, t, l.current(), &u.color, x + v.label, y + 7.0, meter, 5.0);
                 c.text(&l.percent(), x + v.label + meter, y, v.pct, each, bold, t.text(1.0), Right);
             }
             y += each;
@@ -87,7 +89,8 @@ fn icon(c: &Canvas, u: &Usage, x: f64, y: f64, size: f64) {
 fn bar(c: &Canvas, t: &Theme, pct: f64, base: &str, x: f64, y: f64, w: f64, h: f64) {
     let fill = if pct >= 90.0 { "#E5484D" } else if pct >= 70.0 { "#F5A524" } else { base };
     c.round_rect(x, y, w, h, h / 2.0, if t.light { 0x2500_0000 } else { 0x35FF_FFFF }, None);
-    c.round_rect(x, y, w * pct / 100.0, h, h / 2.0, color(fill), None);
+    // Pouco uso ainda aparece como um ponto inteiro.
+    if pct > 0.0 { c.round_rect(x, y, (w * pct / 100.0).max(h), h, h / 2.0, color(fill), None); }
 }
 
 /// Painel de detalhes. Devolve a altura; com `draw` falso, só mede.
@@ -95,34 +98,39 @@ pub fn details(c: &Canvas, t: &Theme, usage: &[Usage], hint: &str, draw: Option<
     if let Some(h) = draw {
         c.round_rect(0.0, 0.0, DETAILS_W, h, 8.0, if t.light { 0xFFF9F9F9 } else { 0xFF2B2B2B }, Some(if t.light { 0xFFD5D5D5 } else { 0xFF454545 }));
     }
-    let (x, w, mut y) = (15.0, DETAILS_W - 30.0, 14.0);
-    let text = |s: &str, y: f64, h: f64, size: f64, bold: bool, opacity: f64, align| {
-        if draw.is_some() { c.text(s, x, y, w, h, Font { size, bold }, t.text(opacity), align); }
+    let (x, w, mut y) = (16.0, DETAILS_W - 32.0, 14.0);
+    let text = |s: &str, x: f64, y: f64, h: f64, size: f64, bold: bool, opacity: f64, align| {
+        if draw.is_some() { c.text(s, x, y, DETAILS_W - 16.0 - x, h, Font { size, bold }, t.text(opacity), align); }
     };
+    let divider = |y: f64| if draw.is_some() { c.round_rect(x, y, w, 1.0, 0.0, t.text(0.12), None); };
     for (i, u) in usage.iter().enumerate() {
-        if i > 0 { y += 14.0; }
-        text(&u.name, y, 19.0, 14.0, true, 1.0, Left);
-        y += 21.0;
+        if i > 0 { y += 14.0; divider(y); y += 15.0; }
+        if draw.is_some() { icon(c, u, x, y, 24.0); }
+        text(&u.name, x + 34.0, y, 24.0, 15.0, true, 1.0, Left);
+        text(&ago(now() - u.updated_at), x, y, 24.0, 11.5, false, 0.7, Right);
+        y += 24.0;
         let mut group = None;
         for l in &u.limits {
             if l.group.is_some() && l.group != group {
+                y += 12.0;
+                if group.is_some() { divider(y); y += 11.0; }
                 group = l.group.clone();
-                y += 8.0;
-                text(group.as_deref().unwrap_or(""), y, 16.0, 12.0, true, 0.8, Left);
+                text(group.as_deref().unwrap_or(""), x, y, 16.0, 12.0, true, 0.72, Left);
                 y += 16.0;
             }
-            y += 8.0;
-            text(match l.label.as_str() { "5h" => "Sessão (5 horas)", "7d" => "Semana (7 dias)", s => s }, y, 16.0, 12.0, false, 1.0, Left);
-            text(&format!("{} usado", l.percent()), y, 16.0, 12.0, false, 1.0, Right);
-            y += 20.0;
-            if draw.is_some() { bar(c, t, l.current(), &u.color, x, y, w, 5.0); }
-            y += 9.0;
-            text(&reset_text(l), y, 15.0, 11.0, false, 0.65, Left);
-            y += 15.0;
+            y += 10.0;
+            text(match l.label.as_str() { "5h" => "Sessão (5 horas)", "7d" => "Semana (7 dias)", s => s }, x, y, 17.0, 12.5, false, 1.0, Left);
+            text(&l.percent(), x, y, 17.0, 13.0, true, 1.0, Right);
+            y += 21.0;
+            if draw.is_some() { bar(c, t, l.current(), &u.color, x, y, w, 6.0); }
+            y += 6.0;
+            let reset = reset_text(l);
+            if !reset.is_empty() {
+                y += 4.0;
+                text(&reset, x, y, 15.0, 11.5, false, 0.7, Left);
+                y += 15.0;
+            }
         }
-        y += 10.0;
-        text(&format!("Atualizado {}", ago(now() - u.updated_at)), y, 15.0, 11.0, false, 0.5, Left);
-        y += 15.0;
     }
     if usage.is_empty() { y += c.paragraph(hint, x, y, w, HINT_FONT, draw.map(|_| t.text(0.9))); }
     y + 14.0

@@ -7,6 +7,7 @@ mod claude;
 mod draw;
 mod layout;
 mod native;
+mod notice;
 mod settings;
 mod settings_window;
 mod taskbar;

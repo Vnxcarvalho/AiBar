@@ -53,9 +53,13 @@ e iniciar com o Windows.
 
 ## Atualizações
 
-O AiBar consulta a última release deste repositório ao abrir e a cada 6 horas. Se houver versão nova, baixa, confere o
-SHA-256 informado pelo GitHub, troca o arquivo no mesmo lugar e reabre. Se a versão nova não abrir, volta para a anterior.
-Para desligar, desmarque "Atualizar o AiBar sozinho".
+O AiBar consulta a última release deste repositório ao abrir e a cada 6 horas. Se houver versão nova, um card aparece acima
+da barra de tarefas, com "Atualizar agora" e "Depois" (avisa de novo em 6 horas).
+
+- Com "Atualizar o AiBar sozinho" ligado, a versão nova é instalada cerca de 1 minuto depois do aviso.
+- Desligado, o AiBar só avisa: nada é baixado até você clicar em "Atualizar agora".
+
+Antes de trocar o arquivo, ele confere o SHA-256 informado pelo GitHub. Se a versão nova não abrir, volta para a anterior.
 
 ## Problemas
 

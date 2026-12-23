@@ -11,6 +11,7 @@ const API: &str = match option_env!("AIBAR_TEST_API") { Some(u) => u, None => "h
 const DOWNLOADS: &str = match option_env!("AIBAR_TEST_DOWNLOADS") { Some(u) => u, None => "https://github.com/Vnxcarvalho/AiBar/releases/download/" };
 const EVERY: Duration = Duration::from_secs(6 * 3600);
 const RETRY: Duration = Duration::from_secs(10 * 60); // sem internet, por exemplo logo ao ligar o computador
+const NOTICE_TIME: Duration = Duration::from_secs(60); // o card fica visível antes de instalar sozinho
 const MAX_SIZE: usize = 50 << 20;
 
 static STATUS: Mutex<String> = Mutex::new(String::new());
@@ -19,6 +20,43 @@ static WORKER: OnceLock<Thread> = OnceLock::new();
 static ASKED: AtomicBool = AtomicBool::new(false);
 /// A pessoa pediu: pode reiniciar mesmo com as configurações abertas.
 static BY_USER: AtomicBool = AtomicBool::new(false);
+static NOTICE: Mutex<Option<Notice>> = Mutex::new(None);
+/// A partir de quando pode instalar sem a pessoa pedir.
+static DUE: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// O que o card de versão nova mostra.
+#[derive(Clone, Debug)]
+pub struct Notice { pub version: String, pub busy: bool, pub error: Option<String> }
+
+pub fn notice() -> Option<Notice> { NOTICE.lock().unwrap().clone() }
+
+pub fn notice_text(n: &Notice) -> String {
+    if let Some(e) = &n.error { e.clone() }
+    else if n.busy { status() }
+    else if settings::get().auto_update { format!("Você usa a {VERSION}. A nova será instalada sozinha em instantes.") }
+    else { format!("Você usa a {VERSION}. O AiBar reinicia ao atualizar.") }
+}
+
+fn announce(version: &str) {
+    *NOTICE.lock().unwrap() = Some(Notice { version: version.into(), busy: false, error: None });
+    *DUE.lock().unwrap() = Some(Instant::now() + NOTICE_TIME);
+    app::post(app::WM_UPDATE_READY);
+}
+
+/// Se o card estiver aberto, mostra o erro nele.
+fn show_error(e: &str) { if let Some(n) = NOTICE.lock().unwrap().as_mut() { n.busy = false; n.error = Some(e.into()); } }
+
+/// "Atualizar agora".
+pub fn install() {
+    if let Some(n) = NOTICE.lock().unwrap().as_mut() { n.busy = true; n.error = None; }
+    if READY.lock().unwrap().is_some() { BY_USER.store(true, SeqCst); app::post(app::WM_UPDATE_READY); } else { check_now(); }
+}
+
+/// "Depois": avisa de novo na próxima consulta.
+pub fn postpone() {
+    *NOTICE.lock().unwrap() = None;
+    *DUE.lock().unwrap() = Some(Instant::now() + EVERY + NOTICE_TIME);
+}
 
 pub fn status() -> String {
     let s = STATUS.lock().unwrap();
@@ -51,17 +89,27 @@ pub fn start() {
             wait = EVERY;
             if let Ok(old) = sibling(".old.exe") { let _ = fs::remove_file(old); } // sobra da última troca
             let asked = ASKED.swap(false, SeqCst);
-            if !asked && !settings::get().auto_update { continue; }
-            if READY.lock().unwrap().is_some() { app::post(app::WM_UPDATE_READY); continue; }
+            let waiting = READY.lock().unwrap().as_ref().map(|r| r.0.clone());
+            if let Some(version) = waiting { if asked { app::post(app::WM_UPDATE_READY); } else { announce(&version); } continue; }
             if asked { say("Procurando…".into()); } else { BY_USER.store(false, SeqCst); }
-            match check(asked) {
-                Ok(None) => say(if asked { format!("Versão {VERSION}: é a mais nova") } else { String::new() }),
-                Ok(Some(ready)) => {
-                    say(format!("Versão {} pronta: {}", ready.0, if asked { "reiniciando…" } else { "feche esta janela para instalar" }));
-                    *READY.lock().unwrap() = Some(ready);
-                    app::post(app::WM_UPDATE_READY);
+            // Sem a atualização automática, só avisa: nada é baixado até a pessoa pedir.
+            let found = check(asked).and_then(|r| match r {
+                Some(r) if asked || settings::get().auto_update => { let v = r.version.clone(); fetch(r).map(|file| Some((v, Some(file)))) }
+                r => Ok(r.map(|r| (r.version, None))),
+            });
+            match found {
+                Ok(None) => { *NOTICE.lock().unwrap() = None; say(if asked { format!("Versão {VERSION}: é a mais nova") } else { String::new() }); }
+                Ok(Some((version, file))) => {
+                    say(format!("Versão {version} {}", if asked { "pronta: reiniciando…" } else if file.is_some() { "pronta para instalar" } else { "disponível" }));
+                    if let Some(file) = file { *READY.lock().unwrap() = Some((version.clone(), file)); }
+                    if asked { app::post(app::WM_UPDATE_READY); } else { announce(&version); }
                 }
-                Err(e) => { wait = RETRY; native::log(&format!("atualização: {e}")); say(if asked { e } else { String::new() }); }
+                Err(e) => {
+                    wait = RETRY;
+                    native::log(&format!("atualização: {e}"));
+                    if asked { show_error(&e); }
+                    say(if asked { e } else { String::new() });
+                }
             }
         }
     });
@@ -91,10 +139,15 @@ fn newer(json: &str, current: &str) -> Result<Option<Release>, String> {
     Ok(Some(Release { version, url, sha256 }))
 }
 
-fn check(asked: bool) -> Result<Option<(String, PathBuf)>, String> {
+fn check(asked: bool) -> Result<Option<Release>, String> {
     let json = get(API, 4 << 20)?;
     let Some(r) = newer(&String::from_utf8_lossy(&json), VERSION)? else { return Ok(None) };
     if !asked && fs::read_to_string(failed_file()).is_ok_and(|f| f.trim() == r.version) { return Ok(None); }
+    Ok(Some(r))
+}
+
+/// Baixa e confere; devolve o arquivo pronto para a troca.
+fn fetch(r: Release) -> Result<PathBuf, String> {
     say(format!("Baixando a versão {}…", r.version));
     let data = get(&r.url, MAX_SIZE)?;
     if native::sha256(&data).as_deref() != Some(&r.sha256) { return Err("O arquivo baixado não confere; nada foi alterado".into()); }
@@ -102,7 +155,7 @@ fn check(asked: bool) -> Result<Option<(String, PathBuf)>, String> {
     fs::write(&file, &data).map_err(|e| format!("Sem permissão para atualizar nesta pasta ({e})"))?;
     // Antes de trocar, confirma que o arquivo novo roda neste computador.
     if let Err(e) = runs_as(&file, &r.version) { let _ = fs::remove_file(&file); return Err(e); }
-    Ok(Some((r.version, file)))
+    Ok(file)
 }
 
 fn runs_as(file: &Path, version: &str) -> Result<(), String> {
@@ -126,12 +179,15 @@ pub fn apply_if_ready_later() { if READY.lock().unwrap().is_some() { app::post(a
 /// Instala a versão baixada e reinicia. Espera se a pessoa estiver arrastando um cartão ou mexendo nas configurações.
 pub fn apply_if_ready() {
     let open = settings_window::window().is_some();
-    if READY.lock().unwrap().is_none() || app::dragging() || (open && !BY_USER.load(SeqCst)) { return; }
+    if READY.lock().unwrap().is_none() || app::dragging() { return; }
+    let early = || DUE.lock().unwrap().is_some_and(|d| Instant::now() < d);
+    if !BY_USER.load(SeqCst) && (open || early() || !settings::get().auto_update) { return; }
     let Some((version, new)) = READY.lock().unwrap().take() else { return };
     if let Err(e) = swap(&version, &new, open) {
         native::log(&format!("atualização para {version}: {e}"));
         let _ = fs::write(failed_file(), &version);
         let _ = fs::remove_file(&new);
+        show_error(&e);
         say(format!("Não foi possível atualizar: {e}"));
         app::refresh();
     }

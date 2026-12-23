@@ -1,5 +1,5 @@
 //! Desenho com GDI+ (já vem no Windows e não ocupa a placa de vídeo). Medidas em DIP.
-use std::{cell::RefCell, collections::HashMap, ptr::null_mut, result::Result::Ok};
+use std::{cell::RefCell, collections::HashMap, ptr::null_mut, result::Result::Ok, sync::OnceLock};
 use windows::{core::{HSTRING, PCWSTR}, Win32::{Foundation::*, Graphics::{Gdi::*, GdiPlus::*}, System::Com::IStream, UI::{Shell::SHCreateMemStream, WindowsAndMessaging::*}}};
 
 pub fn start() {
@@ -28,13 +28,34 @@ pub enum Align { Left, Center, Right }
 #[derive(Clone, Copy)]
 pub struct Font { pub size: f64, pub bold: bool }
 
+/// Fonte do Windows 11, no desenho próprio para cada tamanho (em DIP); sem ela, a Segoe UI.
+pub fn face(size: f64, bold: bool) -> &'static str {
+    static MODERN: OnceLock<bool> = OnceLock::new();
+    let modern = *MODERN.get_or_init(|| unsafe {
+        let mut f = null_mut();
+        GdipCreateFontFamilyFromName(windows::core::w!("Segoe UI Variable Text"), null_mut(), &mut f);
+        if !f.is_null() { GdipDeleteFontFamily(f); }
+        !f.is_null()
+    });
+    // Os nomes cortados são assim mesmo: o Windows limita a 31 letras.
+    match (modern, bold) {
+        (false, false) => "Segoe UI",
+        (false, true) => "Segoe UI Semibold",
+        (true, false) => if size < 13.0 { "Segoe UI Variable Small" } else if size < 18.0 { "Segoe UI Variable Text" } else { "Segoe UI Variable Display" },
+        (true, true) => if size < 13.0 { "Segoe UI Variable Small Semibol" } else if size < 18.0 { "Segoe UI Variable Text Semibold" } else { "Segoe UI Variable Display Semib" },
+    }
+}
+
 pub struct Canvas { g: *mut GpGraphics, scale: f64 }
 
 impl Canvas {
     pub fn on(dc: HDC, scale: f64) -> Self {
         let mut g = null_mut();
         unsafe { GdipCreateFromHDC(dc, &mut g); }
-        Self::setup(g, scale)
+        let c = Self::setup(g, scale);
+        // Fundo opaco: dá para usar o ClearType, mais nítido.
+        unsafe { GdipSetTextRenderingHint(g, TextRenderingHintClearTypeGridFit); }
+        c
     }
 
     fn setup(g: *mut GpGraphics, scale: f64) -> Self {
@@ -42,7 +63,7 @@ impl Canvas {
             GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
             GdipSetPixelOffsetMode(g, PixelOffsetModeHalf);
             GdipSetInterpolationMode(g, InterpolationModeHighQualityBicubic);
-            GdipSetTextRenderingHint(g, TextRenderingHintAntiAliasGridFit);
+            GdipSetTextRenderingHint(g, TextRenderingHintAntiAlias); // sem ajuste à grade, que deixa as letras mal espaçadas
         }
         Self { g, scale }
     }
@@ -69,15 +90,6 @@ impl Canvas {
                 GdipDeletePen(p);
                 GdipDeletePath(path);
             }
-        }
-    }
-
-    pub fn line(&self, color: u32, width: f64, pts: &[(f64, f64)]) {
-        unsafe {
-            let mut p = null_mut();
-            GdipCreatePen1(color, self.px(width), UnitPixel, &mut p);
-            for s in pts.windows(2) { GdipDrawLine(self.g, p, self.px(s[0].0), self.px(s[0].1), self.px(s[1].0), self.px(s[1].1)); }
-            GdipDeletePen(p);
         }
     }
 
@@ -120,7 +132,7 @@ impl Canvas {
         let s: Vec<u16> = s.encode_utf16().collect();
         unsafe {
             let (mut family, mut f, mut base, mut fmt) = (null_mut(), null_mut(), null_mut(), null_mut());
-            GdipCreateFontFamilyFromName(&HSTRING::from(if font.bold { "Segoe UI Semibold" } else { "Segoe UI" }), null_mut(), &mut family);
+            GdipCreateFontFamilyFromName(&HSTRING::from(face(font.size, font.bold)), null_mut(), &mut family);
             GdipCreateFont(family, self.px(font.size), 0, UnitPixel, &mut f);
             GdipStringFormatGetGenericTypographic(&mut base);
             GdipCloneStringFormat(base, &mut fmt);
@@ -202,13 +214,16 @@ pub const LOGOS: [(&str, &[u8]); 2] = [
     ("Antigravity", include_bytes!("../Assets/antigravity.png")),
 ];
 
+/// O ícone do próprio app; fora de LOGOS, que lista as IAs.
+const APP: (&str, &[u8]) = ("AiBar", include_bytes!("../Assets/icone.png"));
+
 thread_local! {
     // O GDI+ lê o PNG aos poucos: a origem precisa viver junto com a imagem.
     static LOADED: RefCell<HashMap<&'static str, (*mut GpBitmap, IStream)>> = RefCell::new(HashMap::new());
 }
 
 pub fn logo(name: &str) -> Option<*mut GpBitmap> {
-    let (name, bytes) = LOGOS.iter().find(|(n, _)| *n == name)?;
+    let (name, bytes) = LOGOS.iter().chain([&APP]).find(|(n, _)| *n == name)?;
     LOADED.with_borrow_mut(|m| {
         if let Some((b, _)) = m.get(name) { return Some(*b); }
         let stream = unsafe { SHCreateMemStream(Some(bytes)) }?;

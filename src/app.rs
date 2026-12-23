@@ -1,9 +1,9 @@
 //! Controla os cartões: quais existem, o que mostram e onde ficam. Tudo aqui roda na thread principal.
-use crate::{claude, draw::{self, Layer}, layout::{self, Zones, PAD}, native, settings::{self, CLOCK, MANUAL}, settings_window, taskbar, update, usage::{self, Usage}, views::{self, Theme}};
+use crate::{claude, draw::{self, Layer}, layout::{self, Zones, PAD}, native, notice, settings::{self, CLOCK, MANUAL}, settings_window, taskbar, update, usage::{self, Usage}, views::{self, Theme}};
 use std::{cell::RefCell, sync::atomic::{AtomicBool, AtomicIsize, Ordering::SeqCst}, time::{Duration, Instant}};
 use windows::{core::{w, PCWSTR}, Win32::{
     Foundation::*, System::LibraryLoader::GetModuleHandleW,
-    UI::{Accessibility::{SetWinEventHook, HWINEVENTHOOK}, Controls::WM_MOUSELEAVE, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+    UI::{Accessibility::{SetWinEventHook, HWINEVENTHOOK}, Controls::WM_MOUSELEAVE, HiDpi::GetDpiForSystem, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 }};
 
 const MAX_STRETCH: f64 = 80.0;
@@ -95,7 +95,7 @@ pub fn register(class: PCWSTR, proc: WNDPROC) {
     unsafe { RegisterClassW(&WNDCLASSW { lpfnWndProc: proc, hInstance: instance(), lpszClassName: class, hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), ..Default::default() }); }
 }
 
-fn overlay(class: PCWSTR, title: &str, extra: WINDOW_EX_STYLE) -> HWND {
+pub fn overlay(class: PCWSTR, title: &str, extra: WINDOW_EX_STYLE) -> HWND {
     // Fora do Alt+Tab (TOOLWINDOW) e sem roubar o foco (NOACTIVATE).
     let style = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | extra;
     unsafe { CreateWindowExW(style, class, &windows::core::HSTRING::from(title), WS_POPUP, 0, 0, 1, 1, None, None, Some(instance()), None) }.unwrap_or_default()
@@ -110,7 +110,7 @@ pub fn start() {
         MAIN.store(main.0 as isize, SeqCst);
         let popup = overlay(w!("AiBar.Card"), "AiBar detalhes", WS_EX_TRANSPARENT);
         APP.set(Some(App {
-            main, popup, cards: vec![], zones: Zones::default(), widest_is_left: true, started: Instant::now(), scale: 1.0,
+            main, popup, cards: vec![], zones: Zones::default(), widest_is_left: true, started: Instant::now(), scale: GetDpiForSystem().max(96) as f64 / 96.0,
             light: false, fullscreen: false, beats: 0, ruler: Layer::new(1, 1, 1.0).expect("GDI+"),
         }));
         SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(on_foreground), 0, 0, WINEVENT_OUTOFCONTEXT);
@@ -122,8 +122,11 @@ pub fn start() {
 
 pub fn dragging() -> bool { with(|a| a.cards.iter().any(|c| c.drag.is_some())).unwrap_or(true) }
 
+/// Escala, tema claro e se há um app em tela cheia.
+pub fn look() -> Option<(f64, bool, bool)> { with(|a| (a.scale, a.light, a.fullscreen)) }
+
 /// Esconde os cartões, para a versão nova assumir o lugar.
-pub fn hide_all() { with(|a| { a.hide_details(); for c in &a.cards { unsafe { let _ = ShowWindow(c.hwnd, SW_HIDE); } } }); }
+pub fn hide_all() { notice::hide(); with(|a| { a.hide_details(); for c in &a.cards { unsafe { let _ = ShowWindow(c.hwnd, SW_HIDE); } } }); }
 
 pub fn show_all() { with(|a| for c in &mut a.cards { c.visible = false; }); refresh(); }
 
@@ -396,10 +399,11 @@ unsafe extern "system" fn main_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
         WM_TIMER => {
             let slow = with(|a| { a.beats += 1; if a.beats % 15 == 0 { a.tick(); true } else { a.place_all(); false } });
             if slow == Some(true) { update::apply_if_ready(); }
+            notice::refresh();
         }
         WM_REFRESH => { PENDING.store(false, SeqCst); with(App::tick); }
-        WM_UPDATE_STATUS => settings_window::sync(),
-        WM_UPDATE_READY => update::apply_if_ready(),
+        WM_UPDATE_STATUS => { settings_window::sync(); notice::refresh(); }
+        WM_UPDATE_READY => { notice::refresh(); update::apply_if_ready(); }
         // Tema, escala, resolução ou Explorer reiniciado.
         WM_SETTINGCHANGE | WM_DISPLAYCHANGE => { taskbar::nudge(); refresh(); return DefWindowProcW(h, msg, wp, lp); }
         _ => return DefWindowProcW(h, msg, wp, lp),
