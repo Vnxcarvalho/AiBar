@@ -1,33 +1,41 @@
-# Ao enviar uma tag vX.Y.Z, compila o AiBar.exe e publica em Releases.
+# Para publicar uma versão nova: mude `version` no Cargo.toml e envie para a main.
+# O AiBar.exe é compilado, testado e publicado em Releases, e os AiBar já instalados se atualizam sozinhos.
 name: Release
 on:
   push:
-    tags: ['v*']
+    branches: [main]
+    paths: [Cargo.toml]
 permissions:
   contents: write
+concurrency: release
 jobs:
   release:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     defaults:
       run:
         shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: 10.0.x
-      # Sem compactação: compactado, o app gasta mais que o dobro de memória.
-      - run: >
-          dotnet publish -c Release -o out --self-contained true
-          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
-          -p:DebugType=none -p:Version="${GITHUB_REF_NAME#v}"
-      - name: Testar a captura
+      - name: Ver se a versão já foi publicada
+        id: v
         run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          if gh release view "v$v" >/dev/null 2>&1; then echo "A versão $v já existe."; else echo "new=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Compilar e testar
+        if: steps.v.outputs.new
+        run: |
+          rustup toolchain install stable --profile minimal
+          cargo +stable test --locked
+          cargo +stable build --release --locked
+          test "$(target/release/AiBar.exe --version)" = "${{ steps.v.outputs.version }}"
           export AIBAR_HOME="$RUNNER_TEMP"
           r=$(($(date +%s) + 9000))
-          out=$(echo "{\"rate_limits\":{\"five_hour\":{\"used_percentage\":42,\"resets_at\":$r}}}" | out/AiBar.exe --capture)
+          out=$(echo "{\"rate_limits\":{\"five_hour\":{\"used_percentage\":42,\"resets_at\":$r}}}" | target/release/AiBar.exe --capture)
           test "$out" = "5h 42%"
-      - run: gh release create "$GITHUB_REF_NAME" out/AiBar.exe --verify-tag --title "AiBar $GITHUB_REF_NAME" --notes-file .github/notas.md
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Publicar
+        if: steps.v.outputs.new
+        run: gh release create "v${{ steps.v.outputs.version }}" target/release/AiBar.exe --target "$GITHUB_SHA" --title "AiBar ${{ steps.v.outputs.version }}" --notes-file .github/notas.md --generate-notes

@@ -1,0 +1,3 @@
+# Leva junto o pequeno suporte do Visual C++: o AiBar.exe roda sem instalar nada.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
