@@ -1,6 +1,6 @@
 [package]
 name = "AiBar"
-version = "2.1.0"
+version = "2.2.0"
 edition = "2021"
 description = "Uso dos limites das IAs na barra de tarefas do Windows"
 

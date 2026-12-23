@@ -30,6 +30,7 @@ Depois disso, o AiBar se atualiza sozinho.
 | --- | --- |
 | Ver os detalhes e quando cada limite renova | Passe o mouse sobre o cartão |
 | Mudar o lado ou a ordem | Arraste o cartão; ele encosta no grupo de ícones |
+| Encerrar o AiBar | Botão direito no cartão > "Sair", ou "Encerrar o AiBar" nas configurações |
 | Abrir as configurações | Clique com o botão direito no cartão ou abra o `AiBar.exe` de novo |
 
 Nas configurações também dá para juntar ou separar os cartões, mostrar só a sessão ou também o limite semanal,

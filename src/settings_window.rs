@@ -17,7 +17,7 @@ const ON_PANEL_DIM: usize = 3;
 const STYLE: WINDOW_STYLE = WINDOW_STYLE(WS_CAPTION.0 | WS_SYSMENU.0 | WS_MINIMIZEBOX.0 | WS_CLIPCHILDREN.0);
 
 #[derive(Clone, PartialEq)]
-enum Item { Ai(String), Simple, Advanced, Together, Apart, Position(u8), PositionHint, Startup, Claude, AutoUpdate, CheckNow, Status }
+enum Item { Ai(String), Simple, Advanced, Together, Apart, Position(u8), PositionHint, Startup, Claude, AutoUpdate, CheckNow, Status, Quit }
 
 thread_local! {
     static WINDOW: Cell<HWND> = Cell::new(HWND::default());
@@ -146,6 +146,9 @@ fn build(h: HWND, dpi: u32) -> f64 {
     let status = label("", inner, y, WIDTH - 2.0 * EDGE - 16.0 - 12.0 - 120.0 - 8.0, ROW, 1, ON_PANEL_DIM);
     button(Item::CheckNow, "Procurar agora", BS_PUSHBUTTON as u32 | WS_TABSTOP.0, (WIDTH - EDGE - 12.0 - 120.0, y + 5.0, 120.0, ROW - 10.0));
     y += ROW;
+    label("Os cartões somem até você abrir de novo", inner, y, WIDTH - 2.0 * EDGE - 16.0 - 12.0 - 120.0 - 8.0, ROW, 1, ON_PANEL_DIM);
+    button(Item::Quit, "Encerrar o AiBar", BS_PUSHBUTTON as u32 | WS_TABSTOP.0, (WIDTH - EDGE - 12.0 - 120.0, y + 5.0, 120.0, ROW - 10.0));
+    y += ROW;
     panels.push((top, y + 4.0 - top));
     y += 4.0 + EDGE;
 
@@ -171,7 +174,7 @@ pub fn sync() {
             Item::Startup => settings::starts_with_windows(),
             Item::Claude => claude::connected(),
             Item::AutoUpdate => s.auto_update,
-            Item::CheckNow => continue,
+            Item::CheckNow | Item::Quit => continue,
             Item::PositionHint => {
                 let text = match s.position { CLOCK => "Ao lado do relógio", MANUAL => "Arraste os cartões para onde quiser", _ => "Do lado dos ícones com mais espaço" };
                 unsafe { let _ = SetWindowTextW(h, &HSTRING::from(text)); }
@@ -194,6 +197,7 @@ fn clicked(owner: HWND, item: Item, on: bool) {
         Item::Claude => if on { claude::connect() } else { claude::disconnect() },
         Item::AutoUpdate => set(&|s| s.auto_update = on),
         Item::CheckNow => { update::check_now(); Ok(()) }
+        Item::Quit => return unsafe { PostQuitMessage(0) },
         Item::Status | Item::PositionHint => Ok(()),
     };
     if let Err(e) = result { native::warn(Some(owner), &e); }
